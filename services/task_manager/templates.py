@@ -68,6 +68,8 @@ def cc_subject(p: dict) -> str:
         return f"CC: {assigner} reassigned the task to {assignee}"
     if event == "created":
         return f"CC: {assigner} assigned a task to {assignee}"
+    if event == "edited":
+        return f"CC: Task updated: {short(p.get('description'))}"
     return f"CC: Task status is {status_label(p.get('status'))}"
 
 
@@ -95,8 +97,14 @@ def subject_for(p: dict) -> str:
         return f"Task cancelled by {p.get('assigner_name')}"
     if kind == "cc_notice":
         return cc_subject(p)
+    if kind == "task_edited":
+        return f"Task updated: {desc}"
+    if kind == "due_reminder":
+        return f"Reminder: task due tomorrow: {desc}"
+    if kind == "due_reminder_creator":
+        return f"Reminder: {assignee}'s task is due tomorrow: {desc}"
     if kind == "due_digest":
-        return "Tasks due tomorrow and overdue"
+        return "Overdue tasks"
     return f"Task update: {desc}"
 
 

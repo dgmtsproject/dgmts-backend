@@ -45,7 +45,7 @@ tasks_db.call("SELECT fn_upsert_employees(%s::jsonb)", [Json(rows)])
 
 app = Flask(__name__); app.register_blueprint(task_manager_bp); c = app.test_client()
 ok = []
-def chk(name, v): ok.append(bool(v)); print("PASS" if v else "FAIL", name)
+def chk(name, v, extra=""): ok.append(bool(v)); print("PASS" if v else "FAIL", name, "" if v else extra)
 def H(t): return {"Authorization": f"Bearer {t}"}
 def post(path, t=None, **body): return c.post("/api/tasks" + path, json=body, headers=H(t) if t else {})
 def get(path, t=None): return c.get("/api/tasks" + path, headers=H(t) if t else {})
@@ -149,14 +149,53 @@ chk("sync mapped Dan", tasks_db.query_one("SELECT email FROM v_employees WHERE i
 chk("non-admin cannot sync", post("/admin/employees/sync", "ms-alice").status_code == 403)
 chk("sync maps status/email", employees.map_rows([{"ms_user_id": 1, "name": "N", "email": "A@B.com", "status": 0}])[0]["is_active"] is False)
 
+# edit + delete
+due2 = (datetime.now() + timedelta(days=5)).date().isoformat()
+r = post("/tasks", "ms-alice", assigned_to="202", due_date=due2, description="Editable task", reference="R1"); te = r.json["id"]
+sent.clear(); outbox.process_outbox(50)
+_r = post(f"/tasks/{te}/edit", "ms-carol", due_date=due2, description="x", reference=""); chk("someone who is neither creator nor admin cannot edit", _r.status_code == 403, (_r.status_code, _r.json))
+r = post(f"/tasks/{te}/edit", "ms-alice", due_date=due2, description="Editable task", reference="R1"); chk("edit with no changes -> 400", r.status_code == 400 and "Nothing" in r.json["message"])
+chk("edit to a past date -> 400", post(f"/tasks/{te}/edit", "ms-alice", due_date="2020-01-01", description="Editable task", reference="R1").status_code == 400)
+chk("edit blank description -> 400", post(f"/tasks/{te}/edit", "ms-alice", due_date=due2, description="  ", reference="R1").status_code == 400)
+newdue = (datetime.now() + timedelta(days=9)).date().isoformat()
+r = post(f"/tasks/{te}/edit", "ms-alice", due_date=newdue, description="Editable task (v2)", reference=""); chk("creator edits due date, description, reference", r.status_code == 200 and r.json["due_date"] == newdue and r.json["description"].endswith("(v2)") and not r.json["reference"], r.json)
+ev = get(f"/tasks/{te}/history", "ms-alice").json["events"]; chk("history records the edit with what changed", any(e["event_type"] == "edited" and "Due date changed" in (e["note"] or "") for e in ev))
+sent.clear(); outbox.process_outbox(50)
+chk("assignee emailed about the edit", any(to == "bob@x.com" and "Task updated" in m.subject and "Due date changed" in m.html for to, m in sent))
+chk("admin can edit anyone's task", post(f"/tasks/{te}/edit", adm, due_date=newdue, description="Editable task (v3)", reference="").status_code == 200)
+sent.clear(); outbox.process_outbox(50)
+chk("admin's edit also tells the task's creator", any(to == "alice@x.com" and "Task updated" in m.subject for to, m in sent))
+chk("edit a completed task -> 409", post(f"/tasks/{tid}/edit", "ms-alice", due_date=due2, description="x", reference="").status_code == 409)
+chk("edit self-assigned task (no email to self)", (lambda t: post(f"/tasks/{t}/edit", "ms-alice", due_date=newdue, description="Mine v2", reference="").status_code == 200)(post("/tasks", "ms-alice", assigned_to="101", due_date=due2, description="Mine").json["id"]))
+sent.clear(); outbox.process_outbox(50); chk("no email to yourself on your own edit", not any(to == "alice@x.com" and "Task updated" in m.subject for to, m in sent))
+
+selft = post("/tasks", "ms-alice", assigned_to="101", due_date=due2, description="Delete me (self)").json["id"]
+chk("creator cannot delete a task assigned to someone else", post(f"/tasks/{te}/delete", "ms-alice").status_code == 403)
+chk("other person cannot delete a self-assigned task", post(f"/tasks/{selft}/delete", "ms-carol").status_code == 403)
+tasks_db.execute("UPDATE notification_outbox SET status = 'queued' WHERE task_event_id IN (SELECT id FROM task_events WHERE task_id = %s::uuid)", [selft])
+r = post(f"/tasks/{selft}/delete", "ms-alice"); chk("creator deletes own self-assigned task", r.status_code == 200 and r.json["ok"] is True, r.json)
+chk("deleted task is gone from lists", selft not in [t["id"] for t in get("/tasks/mine?filter=all", "ms-alice").json])
+chk("deleted task is archived for admins", tasks_db.query_one("SELECT count(*) AS n FROM deleted_tasks WHERE task_id = %s::uuid AND deleted_by = '101'", [selft])["n"] == 1)
+chk("its queued emails went with it", tasks_db.query_one("SELECT count(*) AS n FROM notification_outbox o WHERE o.task_event_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM task_events e WHERE e.id = o.task_event_id)")["n"] == 0)
+chk("deleting twice -> 400", post(f"/tasks/{selft}/delete", "ms-alice").status_code == 400)
+chk("admin can delete any task", post(f"/tasks/{te}/delete", adm).status_code == 200)
+
+# due-date emails (8am): a reminder per task due tomorrow, a digest for overdue tasks
 tz = ZoneInfo("America/New_York")
 tomorrow = (datetime.now(tz) + timedelta(days=1)).date().isoformat()
 tasks_db.call("SELECT fn_create_task(%s, %s, %s::date, %s, NULL, NULL)", ["101", "303", tomorrow, "Due tomorrow"])
-chk("digest skipped outside 8am", digest.run_due_digest(datetime.now(tz).replace(hour=14)).get("skipped") == "not-8am")
-r8 = digest.run_due_digest(datetime.now(tz).replace(hour=8)); chk("digest queues at 8am", r8.get("queued", 0) >= 1)
-chk("digest runs once a day", digest.run_due_digest(datetime.now(tz).replace(hour=8)).get("skipped") == "already-ran")
+tasks_db.call("SELECT fn_create_task(%s, %s, %s::date, %s, NULL, NULL)", ["202", "202", tomorrow, "Mine, due tomorrow"])
+od = tasks_db.call("SELECT fn_create_task(%s, %s, %s::date, %s, NULL, NULL)", ["101", "303", due2, "Overdue one"])
+tasks_db.execute("UPDATE tasks SET due_date = (now() at time zone 'America/New_York')::date - 2 WHERE id = %s::uuid", [od["id"]])
+chk("nothing runs outside 8am", digest.run_due_digest(datetime.now(tz).replace(hour=14)).get("skipped") == "not-8am")
+r8 = digest.run_due_digest(datetime.now(tz).replace(hour=8)); chk("8am run queues reminders and a digest", r8.get("reminders") == 3 and r8.get("queued") == 1, r8)
+chk("runs once a day", digest.run_due_digest(datetime.now(tz).replace(hour=8)).get("skipped") == "already-ran")
 sent.clear(); outbox.process_outbox(50)
-chk("digest email rendered", any("Tasks due tomorrow" in m.subject for _, m in sent))
+rem = [(to, m.subject) for to, m in sent if m.subject.startswith("Reminder")]
+chk("assignee gets a one-day-before reminder", ("carol@x.com", "Reminder: task due tomorrow: Due tomorrow") in rem)
+chk("creator gets a copy when someone else is assigned", any(to == "alice@x.com" and "Carol C's task is due tomorrow" in sub for to, sub in rem))
+chk("self-assigned task: one reminder, no duplicate", [to for to, sub in rem if "Mine, due tomorrow" in sub] == ["bob@x.com"])
+chk("overdue digest sent, listing only overdue", any(m.subject == "Overdue tasks" and "Overdue one" in m.html and "Due tomorrow" not in m.html for _, m in sent))
 
 # templates
 m = templates.render_mail({"kind": "task_created", "assigner_name": "A<b>", "assignee_name": "B", "description": "x" * 100,

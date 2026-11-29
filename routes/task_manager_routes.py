@@ -161,6 +161,23 @@ _task_action("reassign", "fn_reassign_task", ["to_employee", "note"])
 _task_action("note", "fn_update_task_note", ["note"])
 
 
+@task_manager_bp.route("/tasks/<task_id>/edit", methods=["POST"])
+@auth.actor_required
+def edit_task(task_id):
+    b = _body()
+    return _call(
+        "SELECT fn_edit_task(%s, %s::uuid, %s::date, %s, %s)",
+        [request.task_actor, task_id, _text(b, "due_date"), _text(b, "description"), _text(b, "reference")],
+        notify=True,
+    )
+
+
+@task_manager_bp.route("/tasks/<task_id>/delete", methods=["POST"])
+@auth.actor_required
+def delete_task(task_id):
+    return _call("SELECT fn_delete_task(%s, %s::uuid)", [request.task_actor, task_id])
+
+
 @task_manager_bp.route("/tasks/mine", methods=["GET"])
 @auth.actor_required
 def my_tasks():
