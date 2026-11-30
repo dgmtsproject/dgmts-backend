@@ -130,6 +130,23 @@ def stats_rows():
     return _ok(rows)
 
 
+@projects_bp.route("/dashboard-data", methods=["GET"])
+@access_required("can_dashboard")
+def dashboard_data():
+    """Compact projects + invoices for the dashboard analytics (computed in the browser)."""
+    projects = projects_db.query(
+        """
+        SELECT id, project_number, project_name, client, year, state, service_sector, service_type,
+               total_invoiced, payments_received, balance_due, attachment_count, data_source,
+               invoice_range_end, dfr_range_end, data_range_end, sharepoint_last_modified
+        FROM archive_projects
+        """
+    )
+    invoices = projects_db.query(
+        "SELECT project_id, invoice_date, amount FROM archive_project_invoices")
+    return _ok({"projects": projects, "invoices": invoices})
+
+
 @projects_bp.route("/projects", methods=["GET"])
 @access_required("can_projects")
 def list_projects():
