@@ -96,23 +96,25 @@ def _all(**over):
 def load_access(profile: dict) -> dict:
     """Access flags for a validated profile.
 
-    - Super user: everything (the only person who can edit projects or open the Access page).
-    - Everyone else, including the company admin emails: ONLY what is ticked for them on the
-      Access page (Dashboard / Projects / DGMTS Ask). No row means no access to anything.
-      Edit and Admin can never come from the table, even if an old row has them set.
+    - Super user: everything, including the Access page.
+    - Everyone else (including the company admin emails): ONLY what is ticked for them on the
+      Access page: Dashboard, Projects, DGMTS Ask and Edit. Edit covers every change (inline edits,
+      notes, write-ups and file attachments) and needs Projects access too. No row means no
+      access to anything. The Access page (is_admin) can never come from the table.
     """
     if profile.get("superuser"):
         return {f: True for f in FLAGS}
     row = projects_db.query_one(
-        "SELECT can_dashboard, can_projects, can_chat FROM user_access "
+        "SELECT can_dashboard, can_projects, can_chat, can_edit FROM user_access "
         "WHERE employee_user_id = %s OR (email IS NOT NULL AND lower(email) = %s) "
         "ORDER BY (employee_user_id = %s) DESC LIMIT 1",
         [profile["user_id"], profile.get("email_normalized", ""), profile["user_id"]],
     )
     if not row:
         return _all()
-    return _all(can_dashboard=bool(row["can_dashboard"]), can_projects=bool(row["can_projects"]),
-                can_chat=bool(row["can_chat"]))
+    projects = bool(row["can_projects"])
+    return _all(can_dashboard=bool(row["can_dashboard"]), can_projects=projects,
+                can_chat=bool(row["can_chat"]), can_edit=projects and bool(row["can_edit"]))
 
 
 def access_required(flag: str | None = None):

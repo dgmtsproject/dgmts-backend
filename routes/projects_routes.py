@@ -247,10 +247,10 @@ def chat_data():
 
 
 # --------------------------------------------------------------------------
-# Access management (super user only). Only Dashboard / Projects / Chat can be
-# granted here; editing projects and this page belong to the super user alone.
+# Access management (super user only). Dashboard / Projects / DGMTS Ask / Edit can be
+# granted here; the Access page itself belongs to the super user alone.
 # --------------------------------------------------------------------------
-GRANTABLE = ("can_dashboard", "can_projects", "can_chat")
+GRANTABLE = ("can_dashboard", "can_projects", "can_chat", "can_edit")
 
 
 @projects_bp.route("/access", methods=["GET"])
@@ -297,16 +297,16 @@ def _save_access(changes: list[dict], by: str) -> int:
                 INSERT INTO user_access (employee_user_id, email, name, job_title,
                                          can_dashboard, can_projects, can_chat, can_edit, is_admin,
                                          updated_by, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE, FALSE, %s, now())
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, FALSE, %s, now())
                 ON CONFLICT (employee_user_id) DO UPDATE SET
                     email = EXCLUDED.email, name = EXCLUDED.name, job_title = EXCLUDED.job_title,
                     can_dashboard = EXCLUDED.can_dashboard, can_projects = EXCLUDED.can_projects,
-                    can_chat = EXCLUDED.can_chat, can_edit = FALSE, is_admin = FALSE,
+                    can_chat = EXCLUDED.can_chat, can_edit = EXCLUDED.can_edit, is_admin = FALSE,
                     updated_by = EXCLUDED.updated_by, updated_at = now()
                 """,
                 [user_id, str(b.get("email") or "").strip().lower() or None,
                  str(b.get("name") or "").strip() or None, str(b.get("jobTitle") or "").strip() or None,
-                 flags["can_dashboard"], flags["can_projects"], flags["can_chat"], by],
+                 flags["can_dashboard"], flags["can_projects"], flags["can_chat"], flags["can_edit"] and flags["can_projects"], by],
             )
             n += 1
     return n
@@ -391,6 +391,10 @@ def _maybe_refresh_directory(bearer: str) -> None:
 # remove. Files are always served as downloads, never opened in the browser, so an
 # uploaded web page or script can't run on our site.
 # --------------------------------------------------------------------------
+FILES_NOT_SET_UP = ("File storage is not set up on the server yet: run projects_files_migration.sql "
+                    "on the database, then try again.")
+
+
 def _project_id(number: str):
     row = projects_db.query_one("SELECT id FROM archive_projects WHERE project_number = %s", [number])
     return row["id"] if row else None
@@ -413,9 +417,12 @@ def list_note_files(number):
     pid = _project_id(number)
     if not pid:
         return jsonify({"error": "Project not found."}), 404
-    return _ok(projects_db.query(
-        "SELECT id, file_name, content_type, size_bytes, uploaded_by, uploaded_at "
-        "FROM project_note_files WHERE project_id = %s ORDER BY uploaded_at DESC", [pid]))
+    try:
+        return _ok(projects_db.query(
+            "SELECT id, file_name, content_type, size_bytes, uploaded_by, uploaded_at "
+            "FROM project_note_files WHERE project_id = %s ORDER BY uploaded_at DESC", [pid]))
+    except psycopg2.errors.UndefinedTable:
+        return jsonify({"error": FILES_NOT_SET_UP}), 503
 
 
 @projects_bp.route("/files/<number>", methods=["POST"])
@@ -438,11 +445,18 @@ def upload_note_files(number):
         if len(data) > limit:
             skipped.append(f"{name} (over {Config.PROJECTS_MAX_FILE_MB} MB)")
             continue
-        row = projects_db.execute_one(
-            "INSERT INTO project_note_files (project_id, file_name, content_type, size_bytes, data, uploaded_by) "
-            "VALUES (%s, %s, %s, %s, %s, %s) "
-            "RETURNING id, file_name, content_type, size_bytes, uploaded_by, uploaded_at",
-            [pid, name, (f.mimetype or None), len(data), psycopg2.Binary(data), request.projects_user["full_name"] or request.projects_user["email"]])
+        try:
+            row = projects_db.execute_one(
+                "INSERT INTO project_note_files (project_id, file_name, content_type, size_bytes, data, uploaded_by) "
+                "VALUES (%s, %s, %s, %s, %s, %s) "
+                "RETURNING id, file_name, content_type, size_bytes, uploaded_by, uploaded_at",
+                [pid, name, (f.mimetype or None), len(data), psycopg2.Binary(data),
+                 request.projects_user["full_name"] or request.projects_user["email"]])
+        except psycopg2.errors.UndefinedTable:
+            return jsonify({"error": FILES_NOT_SET_UP}), 503
+        except psycopg2.errors.InsufficientPrivilege:
+            return jsonify({"error": "The database user cannot write file attachments (missing GRANT on "
+                                     "projects.project_note_files). Run projects_files_migration.sql."}), 503
         saved.append(row)
     status = 200 if saved else 400
     return _ok({"saved": saved, "skipped": skipped}, status)
