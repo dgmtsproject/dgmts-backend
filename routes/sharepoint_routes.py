@@ -28,7 +28,7 @@ AREA_LABELS = {
     "business_opportunities": "Business Opportunities", "lib_support": "Support", "lib_lab": "Lab library",
 }
 TEXT_CHUNK_MAX = 60000
-CANDIDATES = 3000   # most matches ranked per search
+CANDIDATES = 600    # most matches ranked per search (keeps common phrases fast on a small server)
 
 
 def _jsonable(o):
