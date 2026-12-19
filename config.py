@@ -277,6 +277,22 @@ class Config:
     # Files attached to project notes are stored in the database (bytea).
     PROJECTS_MAX_FILE_MB = int(os.getenv('PROJECTS_MAX_FILE_MB', '25'))
 
+    # ------------------------------------------------------------------
+    # SharePoint documents module (isolated): the file ledger, extracted text, directories and search.
+    # Routes: /api/sharepoint/*. Reads the `sharepoint` schema through its own role.
+    # ------------------------------------------------------------------
+    SHAREPOINT_MODULE_ENABLED = os.getenv('SHAREPOINT_MODULE_ENABLED', 'true').lower() == 'true'
+    SHAREPOINT_DB_HOST = os.getenv('SHAREPOINT_DB_HOST', os.getenv('STATIC_DB_HOST', '127.0.0.1'))
+    SHAREPOINT_DB_PORT = int(os.getenv('SHAREPOINT_DB_PORT', os.getenv('STATIC_DB_PORT', '5432')))
+    SHAREPOINT_DB_NAME = os.getenv('SHAREPOINT_DB_NAME', os.getenv('STATIC_DB_NAME', 'dgmts_static_db'))
+    SHAREPOINT_DB_USER = os.getenv('SHAREPOINT_DB_USER', 'dgmts_sharepoint_user')
+    SHAREPOINT_DB_PASSWORD = os.getenv('SHAREPOINT_DB_PASSWORD')
+    SHAREPOINT_DB_SCHEMA = os.getenv('SHAREPOINT_DB_SCHEMA', 'sharepoint')
+    # Areas people may browse and search. Others (Support, Guests, personal folders...) stay hidden
+    # until they are added here on purpose.
+    SHAREPOINT_PUBLIC_AREAS = [a.strip() for a in os.getenv(
+        'SHAREPOINT_PUBLIC_AREAS', 'projects,proposals').split(',') if a.strip()]
+
     # Projects chatbot: the Anthropic key stays here; the frontend only talks to
     # the /api/projects/chat/v1/messages pass-through (needs the Chat permission).
     PROJECTS_ANTHROPIC_API_KEY = os.getenv('PROJECTS_ANTHROPIC_API_KEY') or os.getenv('ANTHROPIC_API_KEY')

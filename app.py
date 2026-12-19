@@ -70,6 +70,15 @@ if Config.TASKS_MODULE_ENABLED:
     except Exception as _tasks_err:  # noqa: BLE001
         print(f"[tasks] module DISABLED (failed to load): {_tasks_err}")
 
+# SharePoint documents module (isolated, additive).
+if Config.SHAREPOINT_MODULE_ENABLED:
+    try:
+        from routes.sharepoint_routes import sharepoint_bp
+        app.register_blueprint(sharepoint_bp)
+        print("[sharepoint] module enabled at /api/sharepoint")
+    except Exception as _sp_err:  # noqa: BLE001
+        print(f"[sharepoint] module DISABLED (failed to load): {_sp_err}")
+
 # Root route
 @app.route('/')
 def index():
