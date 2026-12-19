@@ -248,3 +248,82 @@ def search():
     for r in rows:
         r["area_label"] = _label(r["area"])
     return _ok({"total": total, "capped": total >= CANDIDATES, "results": rows})
+
+
+# --------------------------------------------------------------------------
+# Proposal knowledge base: past proposals ranked for writing a new one
+# --------------------------------------------------------------------------
+OUTCOME_WEIGHT = "CASE k.outcome WHEN 'won' THEN 3.0 WHEN 'lost' THEN 0.7 ELSE 1.0 END"
+
+
+def _or_query(text: str) -> str:
+    """Turn free text into a safe OR query for to_tsquery (any matching term counts; more matches rank higher)."""
+    words = []
+    for w in re.findall(r"[A-Za-z0-9]{3,}", text or ""):
+        w = w.lower()
+        if w not in words:
+            words.append(w)
+    return " | ".join(words[:14])
+
+
+def _proposals_enabled():
+    return "proposals" in _areas()
+
+
+@sharepoint_bp.route("/proposals/similar", methods=["GET"])
+@access_required("can_projects")
+def proposals_similar():
+    """Past proposals most like a description of new work. Won proposals count 3x, lost 0.7x, and proposals that
+    really contain DGMTS's own scope and fees outrank folders that only hold the client's bid documents."""
+    if not _proposals_enabled():
+        return jsonify({"error": "Unknown area."}), 404
+    tq = _or_query(request.args.get("q", ""))
+    if not tq:
+        return _ok({"results": []})
+    limit = min(max(int(request.args.get("limit", 8) or 8), 1), 25)
+    outcome = request.args.get("outcome")
+    where = ["k.tsv @@ q.q", "e.area = 'proposals'"]
+    params = [tq]
+    if outcome in ("won", "lost", "pending", "unknown"):
+        where.append("k.outcome = %s"); params.append(outcome)
+    if request.args.get("with_scope") in ("1", "true"):
+        where.append("(k.data->>'has_our_proposal')::boolean")
+    rows = db.query(
+        f"""WITH q AS (SELECT to_tsquery('english', %s) AS q)
+            SELECT e.id, e.folder, e.name, e.year, e.web_url, e.facts, k.outcome, k.outcome_src,
+                   (k.data->>'has_our_proposal')::boolean AS has_our_proposal,
+                   jsonb_array_length(k.data->'scope_tasks') AS scope_tasks, jsonb_array_length(k.data->'fee_items') AS fee_items,
+                   ts_rank_cd(k.tsv, q.q) * {OUTCOME_WEIGHT}
+                     * (CASE WHEN (k.data->>'has_our_proposal')::boolean THEN 1.5 ELSE 0.4 END) AS score
+            FROM proposal_kb k JOIN entities e ON e.id = k.entity_id, q
+            WHERE {" AND ".join(where)}
+            ORDER BY score DESC LIMIT %s""", params + [limit])
+    return _ok({"results": rows})
+
+
+@sharepoint_bp.route("/proposals/<int:entity_id>/kb", methods=["GET"])
+@access_required("can_projects")
+def proposal_kb(entity_id):
+    """Everything extracted from one past proposal: scope tasks, fee items, assumptions/exclusions/terms, outcome."""
+    if not _proposals_enabled():
+        return jsonify({"error": "Unknown area."}), 404
+    r = db.query_one(
+        """SELECT e.id, e.folder, e.name, e.year, e.web_url, e.facts, k.outcome, k.outcome_src, k.data, k.updated_at
+           FROM proposal_kb k JOIN entities e ON e.id = k.entity_id WHERE e.id = %s AND e.area = 'proposals'""", [entity_id])
+    if not r:
+        return jsonify({"error": "This proposal has not been analysed yet."}), 404
+    return _ok(r)
+
+
+@sharepoint_bp.route("/proposals/stats", methods=["GET"])
+@access_required("can_projects")
+def proposals_stats():
+    if not _proposals_enabled():
+        return jsonify({"error": "Unknown area."}), 404
+    r = db.query_one(
+        """SELECT count(*) AS analysed, count(*) FILTER (WHERE (data->>'has_our_proposal')::boolean) AS with_our_proposal,
+                  count(*) FILTER (WHERE outcome = 'won') AS won, count(*) FILTER (WHERE outcome = 'lost') AS lost,
+                  count(*) FILTER (WHERE outcome IN ('pending','unknown')) AS undecided
+           FROM proposal_kb""")
+    r["total"] = (db.query_one("SELECT count(*) AS n FROM entities WHERE area = 'proposals'") or {}).get("n", 0)
+    return _ok(r)
