@@ -81,40 +81,28 @@ def health():
 @sharepoint_bp.route("/overview", methods=["GET"])
 @access_required("can_projects")
 def overview():
+    """Reads totals that sp_entities.py precomputes every few minutes, so this stays instant."""
     areas = _areas()
-    rows = db.query(
-        """
-        SELECT area,
-               count(*) FILTER (WHERE NOT is_folder)                                   AS files,
-               coalesce(sum(size_bytes) FILTER (WHERE NOT is_folder), 0)               AS size_bytes,
-               count(*) FILTER (WHERE NOT is_folder AND kind = 'text')                 AS readable,
-               count(*) FILTER (WHERE NOT is_folder AND kind = 'text' AND text_chars > 0)             AS read_done,
-               count(*) FILTER (WHERE NOT is_folder AND kind = 'text' AND text_status = 'done'
-                                 AND coalesce(text_chars, 0) = 0 AND NOT needs_ocr)                      AS read_earlier,
-               count(*) FILTER (WHERE NOT is_folder AND needs_ocr)                     AS scans,
-               max(modified_at) FILTER (WHERE NOT is_folder)                           AS last_modified
-        FROM items WHERE deleted_at IS NULL AND area = ANY(%s) GROUP BY area
-        """, [areas])
+    stats = {r["area"]: r for r in db.query("SELECT * FROM area_stats WHERE area = ANY(%s)", [areas])}
     ents = {r["area"]: r for r in db.query(
-        "SELECT area, count(*) AS entities, count(DISTINCT year) AS years, min(year) AS first_year, max(year) AS last_year "
+        "SELECT area, count(*) AS entities, min(year) AS first_year, max(year) AS last_year "
         "FROM entities WHERE area = ANY(%s) GROUP BY area", [areas])}
-    by_area = {r["area"]: r for r in rows}
     out = []
     for a in areas:  # keep the configured order
-        r = by_area.get(a, {})
-        e = ents.get(a, {})
+        r, e = stats.get(a, {}), ents.get(a, {})
         out.append({
             "area": a, "label": _label(a), "files": r.get("files", 0), "size_bytes": r.get("size_bytes", 0),
             "readable": r.get("readable", 0), "read": r.get("read_done", 0), "read_earlier": r.get("read_earlier", 0),
-            "scans": r.get("scans", 0),
-            "entities": e.get("entities", 0), "first_year": e.get("first_year"), "last_year": e.get("last_year"),
-            "last_modified": r.get("last_modified"),
+            "scans": r.get("scans", 0), "entities": e.get("entities", 0),
+            "first_year": e.get("first_year"), "last_year": e.get("last_year"), "last_modified": r.get("last_modified"),
         })
+    hub = {r["key"]: r for r in db.query("SELECT key, value, updated_at FROM hub_stats")}
     sync = db.query_one("SELECT max(last_sync_at) AS last_sync FROM drives")
-    docs = db.query_one("SELECT count(*) AS n, coalesce(sum(chars),0) AS chars FROM doc_text")
-    indexed = db.query_one("SELECT count(*) AS n FROM doc_search")
-    return _ok({"areas": out, "last_sync": (sync or {}).get("last_sync"), "documents_read": docs["n"],
-                "characters_read": int(docs["chars"]), "documents_searchable": indexed["n"]})
+    refreshed = max((r["updated_at"] for r in stats.values()), default=None)
+    return _ok({"areas": out, "last_sync": (sync or {}).get("last_sync"), "refreshed_at": refreshed,
+                "documents_read": hub.get("documents_read", {}).get("value", 0),
+                "characters_read": hub.get("characters_read", {}).get("value", 0),
+                "documents_searchable": hub.get("documents_searchable", {}).get("value", 0)})
 
 
 # --------------------------------------------------------------------------
