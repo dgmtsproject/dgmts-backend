@@ -236,7 +236,7 @@ def search():
             SELECT i.drive_id, i.item_id, i.name, i.rel_path, i.area, i.lib_label, i.entity_folder, i.web_url,
                    i.size_bytes, i.modified_at, top.rank, top.n AS candidates,
                    e.id AS entity_id, e.name AS entity_name, e.entity_key,
-                   ts_headline('english', left(t.text, 120000), websearch_to_tsquery('english', %s),
+                   ts_headline('english', left(t.text, 25000), websearch_to_tsquery('english', %s),
                                'MaxFragments=2, MaxWords=40, MinWords=15, FragmentDelimiter= … ') AS snippet
             FROM top
             JOIN items i ON i.drive_id = top.drive_id AND i.item_id = top.item_id
