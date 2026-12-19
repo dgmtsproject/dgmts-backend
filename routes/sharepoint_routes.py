@@ -293,7 +293,7 @@ def proposals_similar():
             SELECT e.id, e.folder, e.name, e.year, e.web_url, e.facts, k.outcome, k.outcome_src,
                    (k.data->>'has_our_proposal')::boolean AS has_our_proposal,
                    jsonb_array_length(k.data->'scope_tasks') AS scope_tasks, jsonb_array_length(k.data->'fee_items') AS fee_items,
-                   ts_rank_cd(k.tsv, q.q) * {OUTCOME_WEIGHT}
+                   ts_rank(k.tsv, q.q, 1) * {OUTCOME_WEIGHT}
                      * (CASE WHEN (k.data->>'has_our_proposal')::boolean THEN 1.5 ELSE 0.4 END) AS score
             FROM proposal_kb k JOIN entities e ON e.id = k.entity_id, q
             WHERE {" AND ".join(where)}
