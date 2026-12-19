@@ -289,15 +289,19 @@ def proposals_similar():
     if request.args.get("with_scope") in ("1", "true"):
         where.append("(k.data->>'has_our_proposal')::boolean")
     rows = db.query(
-        f"""WITH q AS (SELECT to_tsquery('english', %s) AS q)
-            SELECT e.id, e.folder, e.name, e.year, e.web_url, e.facts, k.outcome, k.outcome_src,
-                   (k.data->>'has_our_proposal')::boolean AS has_our_proposal,
-                   jsonb_array_length(k.data->'scope_tasks') AS scope_tasks, jsonb_array_length(k.data->'fee_items') AS fee_items,
-                   ts_rank(k.tsv, q.q, 1) * {OUTCOME_WEIGHT}
-                     * (CASE WHEN (k.data->>'has_our_proposal')::boolean THEN 1.5 ELSE 0.4 END) AS score
-            FROM proposal_kb k JOIN entities e ON e.id = k.entity_id, q
-            WHERE {" AND ".join(where)}
-            ORDER BY score DESC LIMIT %s""", params + [limit])
+        f"""WITH q AS (SELECT to_tsquery('english', %s) AS q),
+                 m AS (
+                   SELECT e.id, e.folder, e.name, e.year, e.web_url, e.facts, k.outcome, k.outcome_src,
+                          (k.data->>'has_our_proposal')::boolean AS has_our_proposal,
+                          jsonb_array_length(k.data->'scope_tasks') AS scope_tasks, jsonb_array_length(k.data->'fee_items') AS fee_items,
+                          ts_rank(k.tsv, q.q, 1) AS rel
+                   FROM proposal_kb k JOIN entities e ON e.id = k.entity_id, q
+                   WHERE {" AND ".join(where)})
+            -- relevance first (squared, scaled to the best match), then won/lost and "has our own scope" as weights
+            SELECT m.*, power(m.rel / nullif(max(m.rel) OVER (), 0), 2)
+                     * {OUTCOME_WEIGHT.replace("k.outcome", "m.outcome")}
+                     * (CASE WHEN m.has_our_proposal THEN 1.5 ELSE 0.4 END) AS score
+            FROM m ORDER BY score DESC LIMIT %s""", params + [limit])
     return _ok({"results": rows})
 
 
