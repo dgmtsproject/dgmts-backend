@@ -8,12 +8,15 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 from config import Config
+from services import graph_mailer
 from services.task_manager.templates import Mail
 
 _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 def smtp_configured() -> bool:
+    if graph_mailer.is_enabled():
+        return True
     return bool(Config.TASKS_SMTP_HOST and Config.TASKS_SMTP_USERNAME and Config.TASKS_SMTP_PASSWORD)
 
 
@@ -25,8 +28,17 @@ def redact(message: str) -> str:
 
 
 def send_mail(mail: Mail, to: str) -> None:
-    """Raises on any failure (the outbox records the error and retries)."""
-    if not smtp_configured():
+    """Raises on any failure (the outbox records the error and retries).
+    Sent through Microsoft Graph (the notifications mailbox) when that is enabled."""
+    if graph_mailer.is_enabled():
+        if re.search(r"[\r\n]", to) or not _EMAIL.match(to):
+            raise RuntimeError("Recipient email is invalid")
+        res = graph_mailer.send(to=to, subject=mail.subject, html=mail.html, text=mail.text, app="tasks")
+        if res.ok:
+            return
+        if not graph_mailer.fallback_to_smtp():
+            raise RuntimeError(f"Graph mail failed: {res.error}")
+    if not (Config.TASKS_SMTP_HOST and Config.TASKS_SMTP_USERNAME and Config.TASKS_SMTP_PASSWORD):
         raise RuntimeError("Task Manager SMTP is not configured (set TASKS_SMTP_* env vars).")
     sender = Config.TASKS_SMTP_FROM or Config.TASKS_SMTP_USERNAME
     if not _EMAIL.match(sender or ""):

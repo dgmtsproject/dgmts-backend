@@ -354,9 +354,18 @@ Read: {link}
         msg.attach(MIMEText(text_body, 'plain'))
         msg.attach(MIMEText(html_body, 'html'))
 
-        with smtplib.SMTP_SSL(Config.SMTP_SERVER, Config.SMTP_PORT) as s:
-            s.login(smtp_user, smtp_pass)
-            s.sendmail(smtp_user, [admin_to] + bcc, msg.as_string())
+        from services import graph_mailer
+        sent_by_graph = False
+        if graph_mailer.is_enabled():
+            res = graph_mailer.send(to=admin_to, bcc=bcc, subject=f'📰 New Blog Post: {blog_title}', html=html_body,
+                                    from_name='DGMTS Newsletter', app='newsletter')
+            if not res.ok and not graph_mailer.fallback_to_smtp():
+                raise RuntimeError(f'Graph mail failed: {res.error}')
+            sent_by_graph = res.ok
+        if not sent_by_graph:
+            with smtplib.SMTP_SSL(Config.SMTP_SERVER, Config.SMTP_PORT) as s:
+                s.login(smtp_user, smtp_pass)
+                s.sendmail(smtp_user, [admin_to] + bcc, msg.as_string())
 
         return jsonify({'message': f'Notification sent to {len(bcc)} subscribers'}), 200
     except Exception as e:

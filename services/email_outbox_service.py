@@ -31,6 +31,7 @@ from email.mime.text import MIMEText
 import psycopg2.extras
 
 from models.static_db import static_db
+from services import graph_mailer
 
 # Give up (status='failed') after this many attempts; with the backoff below
 # this covers roughly two days of retries.
@@ -139,7 +140,18 @@ def _send_via_config(mail_options, config):
 
 
 def send_mail_options(mail_options, configs=None):
-    """Try each config in order (secondary first); raise if all fail."""
+    """Try each config in order (secondary first); raise if all fail.
+    With Microsoft Graph enabled, everything is sent as the notifications mailbox instead (a failure raises, so
+    the outbox keeps retrying exactly as before)."""
+    if graph_mailer.is_enabled():
+        try:
+            graph_mailer.send_mail_options(mail_options, app='payments')
+            print(f"[email-outbox] Sent '{mail_options.get('subject')}' via Microsoft Graph")
+            return 'graph'
+        except Exception as e:
+            if not graph_mailer.fallback_to_smtp():
+                raise
+            print(f"[email-outbox] Graph failed ({e}); GRAPH_MAIL_FALLBACK_SMTP is on, trying SMTP")
     configs = configs if configs is not None else load_email_configs()
     if not configs:
         raise RuntimeError('No usable email configuration in email_config table')
@@ -355,7 +367,7 @@ def process_pending(limit=10):
         if not rows:
             return {'processed': 0, 'sent': 0}
 
-        configs = load_email_configs()
+        configs = [] if graph_mailer.is_enabled() else load_email_configs()
         for row in rows:
             processed += 1
             try:

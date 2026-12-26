@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from services.email_service import send_email
+from services import graph_mailer
 from services.alert_service import (
     check_and_send_tiltmeter_alerts,
     check_and_send_seismograph_alert,
@@ -98,8 +99,12 @@ def dgmts_static_send_mail():
         # primary row holds stale credentials that fail SMTP auth.
         try:
             email_configs = email_outbox_service.load_email_configs()
-            if not email_configs:
+            use_graph = graph_mailer.is_enabled()
+            if not email_configs and not use_graph:
                 return jsonify({'error': 'Email configuration not found. Please configure email settings in the admin panel.'}), 500
+            if not email_configs:
+                # Microsoft Graph sends everything as the notifications mailbox: no email_config rows needed.
+                email_configs = [{'type': 'graph', 'email_id': graph_mailer.sender_address(), 'from_email_name': Config.GRAPH_MAIL_SENDER_NAME}]
 
             primary_config = next(
                 (c for c in email_configs if c.get('type') == 'primary'),
@@ -132,6 +137,10 @@ def dgmts_static_send_mail():
         # Use the secondary config by default (primary credentials are stale and
         # fail SMTP auth); primary remains available as fallback.
         active_config = email_configs[0]
+        if graph_mailer.is_enabled():
+            # Every email is sent as the notifications mailbox (the display name stays the configured one).
+            active_config = {'type': 'graph', 'email_id': graph_mailer.sender_address(),
+                             'from_email_name': active_config.get('from_email_name') or Config.GRAPH_MAIL_SENDER_NAME}
         from_email_name = (active_config.get('from_email_name') or 'DGMTS').strip()
         print(f"Using {active_config.get('type', '?')} config ({active_config['email_id']}) as active sender")
         
@@ -144,6 +153,17 @@ def dgmts_static_send_mail():
         
         # Function to send email with fallback
         def send_email_with_fallback(mail_options, config_to_use=None, _allow_fallback=True):
+            if graph_mailer.is_enabled() and config_to_use is None:
+                try:
+                    graph_mailer.send_mail_options(mail_options, app='website')
+                    return {'success': True, 'used_config': 'graph'}
+                except Exception as graph_err:
+                    if not graph_mailer.fallback_to_smtp():
+                        raise
+                    print(f"Graph send failed ({graph_err}); GRAPH_MAIL_FALLBACK_SMTP is on, trying SMTP")
+                    config_to_use = next((c for c in email_outbox_service.load_email_configs()), None)
+                    if config_to_use is None:
+                        raise
             config = config_to_use or active_config
             smtp_settings = get_smtp_settings(config['email_id'])
             

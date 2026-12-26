@@ -2,9 +2,25 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from config import Config
+from services import graph_mailer
+
 
 def send_email(to_email, subject, body):
-    """Send email using Gmail SMTP"""
+    """Send an HTML email. Goes through Microsoft Graph (the notifications mailbox) when that is enabled,
+    otherwise through the old Gmail SMTP account. Returns True/False."""
+    if graph_mailer.is_enabled():
+        res = graph_mailer.send(to=to_email, subject=subject, html=body, app="alerts")
+        if res.ok:
+            return True
+        print(f"Graph mail failed: {res.error}")
+        if not graph_mailer.fallback_to_smtp():
+            return False
+        print("GRAPH_MAIL_FALLBACK_SMTP is on: trying the old SMTP account")
+    return send_smtp_email(to_email, subject, body)
+
+
+def send_smtp_email(to_email, subject, body):
+    """Legacy path: Gmail SMTP with Config.EMAIL_USERNAME. Kept as the fallback and for the period before Graph is switched on."""
     try:
         msg = MIMEMultipart()
         # Accept both string and list for to_email

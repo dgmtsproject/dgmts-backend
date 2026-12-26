@@ -79,6 +79,13 @@ if Config.SHAREPOINT_MODULE_ENABLED:
     except Exception as _sp_err:  # noqa: BLE001
         print(f"[sharepoint] module DISABLED (failed to load): {_sp_err}")
 
+# Notification mailer admin endpoints (Microsoft Graph, certificate login). Sending itself is in services/graph_mailer.py.
+try:
+    from routes.notifications_routes import notifications_bp
+    app.register_blueprint(notifications_bp)
+except Exception as _mail_err:  # noqa: BLE001
+    print(f"[notifications] endpoints DISABLED (failed to load): {_mail_err}")
+
 # Root route
 @app.route('/')
 def index():

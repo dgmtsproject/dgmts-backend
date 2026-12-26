@@ -52,6 +52,16 @@ def _run_email_outbox():
         print(f"[scheduler] email outbox retry error: {e}")
 
 
+def _run_mail_monitor():
+    """Daily: warn before the notification certificate expires and check that Microsoft sign-in still works."""
+    try:
+        from services import graph_mailer
+        result = graph_mailer.run_monitor()
+        print(f"[scheduler] mail monitor: {result}")
+    except Exception as e:
+        print(f"[scheduler] mail monitor error: {e}")
+
+
 def run_scheduler():
     """Run the scheduler in a background thread"""
     while True:
@@ -78,6 +88,9 @@ def setup_scheduled_tasks():
     # Retry any payment/notification emails that failed to send inline
     # (rows in email_outbox with status='pending'). Lightweight; single worker.
     schedule.every(2).minutes.do(_run_email_outbox)
+
+    # Notification mailbox health (certificate expiry warnings + sign-in check), once a day.
+    schedule.every().day.at("13:00").do(_run_mail_monitor)
 
     for instrument_id in Config.ROCK_SEISMOGRAPH_INSTRUMENTS.keys():
         schedule.every().minute.do(check_and_send_rock_seismograph_alert, instrument_id)

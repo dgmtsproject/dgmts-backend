@@ -65,6 +65,22 @@ class Config:
     # EMAIL_USERNAME = os.getenv('EMAIL_USERNAME', 'instrumentation@dullesgeotechnical.com')
     # EMAIL_PASSWORD = os.getenv('EMAIL_PASSWORD', 'DGMTS@14155')
     
+    # Microsoft Graph mail (certificate-based, sends as the DGMTS notifications mailbox).
+    # Off until GRAPH_MAIL_ENABLED=true; when on, EVERY backend email goes through it. See services/graph_mailer.py.
+    GRAPH_MAIL_ENABLED = os.getenv('GRAPH_MAIL_ENABLED', 'false').lower() == 'true'
+    GRAPH_MAIL_TENANT_ID = os.getenv('GRAPH_MAIL_TENANT_ID')
+    GRAPH_MAIL_CLIENT_ID = os.getenv('GRAPH_MAIL_CLIENT_ID')
+    GRAPH_MAIL_SENDER = os.getenv('GRAPH_MAIL_SENDER', 'notification@dullesgeotechnical.com')
+    GRAPH_MAIL_SENDER_NAME = os.getenv('GRAPH_MAIL_SENDER_NAME', 'DGMTS Notifications')
+    GRAPH_MAIL_KEY_PATH = os.getenv('GRAPH_MAIL_KEY_PATH', '/etc/dgmts-notifications/dgmts-notifications.key')
+    GRAPH_MAIL_CERT_PATH = os.getenv('GRAPH_MAIL_CERT_PATH', '/etc/dgmts-notifications/dgmts-notifications.crt')
+    GRAPH_MAIL_CERT_THUMBPRINT = os.getenv('GRAPH_MAIL_CERT_THUMBPRINT', '')   # empty: computed from the .crt
+    GRAPH_MAIL_SAVE_TO_SENT = os.getenv('GRAPH_MAIL_SAVE_TO_SENT', 'false').lower() == 'true'
+    # If Graph fails, also try the old SMTP mailboxes? Default NO, so mail never leaves from another address.
+    GRAPH_MAIL_FALLBACK_SMTP = os.getenv('GRAPH_MAIL_FALLBACK_SMTP', 'false').lower() == 'true'
+    GRAPH_MAIL_ALERT_EMAILS = os.getenv('GRAPH_MAIL_ALERT_EMAILS', '')           # empty: ADMIN_EMAIL
+    GRAPH_MAIL_MAX_ATTEMPTS = int(os.getenv('GRAPH_MAIL_MAX_ATTEMPTS', '3'))
+
     # Sensor API Configuration
     SENSOR_API_BASE = "https://loadsensing.wocs3.com/30846/dataserver/api/v1/data/nodes"
     SENSOR_USERNAME = "admin"

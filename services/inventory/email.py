@@ -11,6 +11,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
 from config import Config
+from services import graph_mailer
 
 
 def _recipients(to_email) -> list[str]:
@@ -20,6 +21,8 @@ def _recipients(to_email) -> list[str]:
 
 
 def smtp_configured() -> bool:
+    if graph_mailer.is_enabled():
+        return True
     return bool(
         Config.INVENTORY_SMTP_HOST
         and Config.INVENTORY_SMTP_USERNAME
@@ -34,12 +37,20 @@ def send_inventory_email(to_email, subject: str, html_body: str) -> tuple[bool, 
     (False, "SMTP not configured") without raising, so endpoints degrade
     gracefully until creds are provided.
     """
-    if not smtp_configured():
-        return False, "Inventory SMTP is not configured (set INVENTORY_SMTP_* env vars)."
-
     recipients = _recipients(to_email)
     if not recipients:
         return False, "No recipients."
+
+    # Microsoft Graph (the notifications mailbox) when enabled; the old inventory SMTP account otherwise.
+    if graph_mailer.is_enabled():
+        res = graph_mailer.send(to=recipients, subject=subject, html=html_body, app="inventory")
+        if res.ok:
+            return True, None
+        if not graph_mailer.fallback_to_smtp():
+            return False, f"Graph mail failed: {res.error}"
+
+    if not (Config.INVENTORY_SMTP_HOST and Config.INVENTORY_SMTP_USERNAME and Config.INVENTORY_SMTP_PASSWORD):
+        return False, "Inventory SMTP is not configured (set INVENTORY_SMTP_* env vars)."
 
     msg = MIMEMultipart()
     msg["From"] = Config.INVENTORY_SMTP_FROM or Config.INVENTORY_SMTP_USERNAME
